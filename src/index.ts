@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { AuditLog } from "./audit/audit.js";
 import { registerDiagnosticsTools } from "./tools/diagnostics.js";
 
 /**
@@ -15,8 +16,10 @@ async function main(): Promise<void> {
     version: "0.1.0",
   });
 
-  // Dependency injection by hand happens here (adapter, policy, audit added in later prompts).
-  registerDiagnosticsTools(server);
+  // Dependency injection by hand: construct shared deps here, pass them into each register fn.
+  const audit = new AuditLog();
+
+  registerDiagnosticsTools(server, { audit });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
