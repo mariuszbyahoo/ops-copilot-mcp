@@ -72,6 +72,11 @@ export class DockerAdapter {
 
     return tty ? buf.toString("utf8") : demuxDockerStream(buf);
   }
+
+  /** Restart a container by id. Resolves when Docker has accepted the restart. */
+  async restart(id: string): Promise<void> {
+    await this.docker.getContainer(id).restart();
+  }
 }
 
 /** Map a dockerode list entry to our compact ContainerInfo. */

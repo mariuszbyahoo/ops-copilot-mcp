@@ -26,10 +26,7 @@ async function main(): Promise<void> {
   const policy = new PolicyEngine(new ConfirmTokenStore());
 
   registerDiagnosticsTools(server, { audit });
-  registerDockerTools(server, { adapter, audit });
-
-  // `policy` is consumed by the mutating restart tool in the next prompt.
-  void policy;
+  registerDockerTools(server, { adapter, policy, audit });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

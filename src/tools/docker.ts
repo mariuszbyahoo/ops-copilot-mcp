@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DockerAdapter, ContainerInfo } from "../adapters/docker.js";
+import type { PolicyEngine } from "../policy/policy.js";
 import type { AuditLog } from "../audit/audit.js";
 
 export interface DockerToolsDeps {
   adapter: DockerAdapter;
+  policy: PolicyEngine;
   audit: AuditLog;
 }
 
@@ -17,7 +19,7 @@ export interface DockerToolsDeps {
  * restart_container tool lands in a later prompt.
  */
 export function registerDockerTools(server: McpServer, deps: DockerToolsDeps): void {
-  const { adapter, audit } = deps;
+  const { adapter, policy, audit } = deps;
 
   server.registerTool(
     "list_containers",
@@ -100,6 +102,91 @@ export function registerDockerTools(server: McpServer, deps: DockerToolsDeps): v
       return { content: [{ type: "text", text: header + (logs.length ? logs : "(no output)") }] };
     },
   );
+
+  server.registerTool(
+    "restart_container",
+    {
+      title: "Restart container",
+      description:
+        "MUTATING: causes downtime. Two-phase confirm flow — call ONCE without confirmToken " +
+        "to preview and receive a single-use token, then call AGAIN with that confirmToken " +
+        "within 120s to actually restart. The token is bound to this exact container.",
+      inputSchema: {
+        container: z.string().describe("Container id-prefix or exact name."),
+        confirmToken: z
+          .string()
+          .optional()
+          .describe("Omit to preview; supply the token from the preview to execute."),
+      },
+    },
+    async ({ container, confirmToken }) => {
+      // 1. Resolve the target. Missing -> deny.
+      const found = await adapter.find(container);
+      if (!found) {
+        const error = `No container matches "${container}" (by id-prefix or exact name).`;
+        await audit.write(
+          restartEntry({ target: container, decision: "denied", error }),
+        );
+        return { content: [{ type: "text", text: `Error: ${error}` }], isError: true };
+      }
+
+      const target = auditTarget(found);
+
+      // 2. Preview phase — no token supplied.
+      if (confirmToken === undefined) {
+        const token = policy.issueConfirmation("restart", found.id);
+        await audit.write(
+          restartEntry({ target, decision: "preview", tokenIssued: token }),
+        );
+        const text =
+          `About to restart ${found.name} (${found.id}). This causes downtime.\n` +
+          `Re-call restart_container with confirmToken="${token}" within 120s to proceed.`;
+        return { content: [{ type: "text", text }] };
+      }
+
+      // 3. Execute phase — token supplied; must consume successfully.
+      const ok = policy.consume(confirmToken, "restart", found.id);
+      if (!ok) {
+        const error =
+          "Invalid confirmToken: it is unknown, expired, already used, or does not match " +
+          "this container. Re-run without a token to get a fresh preview.";
+        await audit.write(
+          restartEntry({ target, decision: "denied", tokenConsumed: false, error }),
+        );
+        return { content: [{ type: "text", text: `Error: ${error}` }], isError: true };
+      }
+
+      await adapter.restart(found.id);
+      await audit.write(
+        restartEntry({ target, decision: "allowed", tokenConsumed: true, result: "ok" }),
+      );
+      return {
+        content: [{ type: "text", text: `Restarted ${found.name} (${found.id}). result=ok` }],
+      };
+    },
+  );
+}
+
+/** Build a restart_container audit entry with sensible defaults for the unset fields. */
+function restartEntry(fields: {
+  target: string;
+  decision: "preview" | "allowed" | "denied";
+  tokenIssued?: string | null;
+  tokenConsumed?: boolean;
+  result?: string | null;
+  error?: string | null;
+}): import("../audit/types.js").AuditEntry {
+  return {
+    ts: new Date().toISOString(),
+    tool: "restart_container",
+    operation: "restart",
+    target: fields.target,
+    decision: fields.decision,
+    tokenIssued: fields.tokenIssued ?? null,
+    tokenConsumed: fields.tokenConsumed ?? false,
+    result: fields.result ?? null,
+    error: fields.error ?? null,
+  };
 }
 
 /** "name (idshort)" — the canonical audit target string. */
