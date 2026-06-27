@@ -1,3 +1,4 @@
 node_modules
 dist
-audit
+# Audit DATA dir at repo root only — must NOT match src/audit/ source.
+/audit/
