@@ -1,7 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { AuditLog } from "./audit/audit.js";
+import { DockerAdapter } from "./adapters/docker.js";
 import { registerDiagnosticsTools } from "./tools/diagnostics.js";
+import { registerDockerTools } from "./tools/docker.js";
 
 /**
  * Ops-Copilot MCP server entrypoint.
@@ -18,8 +20,10 @@ async function main(): Promise<void> {
 
   // Dependency injection by hand: construct shared deps here, pass them into each register fn.
   const audit = new AuditLog();
+  const adapter = new DockerAdapter();
 
   registerDiagnosticsTools(server, { audit });
+  registerDockerTools(server, { adapter, audit });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
